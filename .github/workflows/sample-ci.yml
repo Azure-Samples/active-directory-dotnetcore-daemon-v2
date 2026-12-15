@@ -1,0 +1,65 @@
+name: Sample CI
+on:
+  pull_request:
+  push:
+    branches: ['maintenance/dependencies-*']
+permissions:
+  contents: read
+jobs:
+  harness:
+    name: Offline harness checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - shell: pwsh
+        run: ./build/maintenance/Test-Maintenance.ps1
+      - shell: pwsh
+        run: ./build/live/Test-Offline.ps1
+      - shell: pwsh
+        run: ./build/live/Test-StatusOffline.ps1
+  build:
+    name: .NET 8 / ${{ matrix.chapter }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chapter: [1-Call-MSGraph, 2-Call-OwnApi, 4-Call-OwnApi-Pop, 5-Call-MSGraph-ManagedIdentity, 6-Call-OwnApi-ManagedIdentity]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Select .NET 8 SDK
+        run: dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature --force
+      - name: Build sample
+        run: |
+          $solutions = @(Get-ChildItem '${{ matrix.chapter }}' -Filter *.sln)
+          if ($solutions.Count -ne 1) { throw 'Expected one chapter solution' }
+          dotnet build $solutions[0].FullName -c Release
+          exit $LASTEXITCODE
+      - name: Record scenario result
+        if: always()
+        env:
+          BUILD_STATUS: ${{ job.status }}
+        run: |
+          "Build: ${{ matrix.chapter }} / net8.0 / $(git rev-parse HEAD): $env:BUILD_STATUS. Live sign-in not run." >> $env:GITHUB_STEP_SUMMARY
+      - name: Exercise Todo API authorization
+        if: matrix.chapter == '2-Call-OwnApi'
+        run: |
+          dotnet test tests\TodoApi.Tests -c Release --logger 'trx;LogFileName=todo.trx' --results-directory TestResults
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [xml]$result = Get-Content TestResults\todo.trx
+          if ([int]$result.TestRun.ResultSummary.Counters.passed -ne 3) { throw 'Expected three passing role scenarios' }
+      - name: Publish Todo results
+        if: always() && matrix.chapter == '2-Call-OwnApi'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mock-todo-${{ github.event.pull_request.head.sha || github.sha }}
+          path: TestResults/*.trx
+          if-no-files-found: error
