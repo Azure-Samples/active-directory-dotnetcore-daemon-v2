@@ -8,7 +8,8 @@ $ErrorActionPreference = 'Stop'
     $env:GITHUB_RUN_ID = '123'; $env:GITHUB_RUN_ATTEMPT = '1'; $env:PR_NUMBER = '10'
     $env:LAB_REVIEWER_IDS = '100'; $env:ADO_PIPELINE='17'; $env:ADO_ORG='lab'
     $env:ADO_PROJECT = $env:ADO_CLIENT = $env:ADO_TENANT = '00000000-0000-0000-0000-000000000001'
-    $env:GITHUB_OUTPUT = Join-Path (Get-Location) ('.fixture-' + [guid]::NewGuid().ToString('N'))
+    $fixtureOutput = [IO.Path]::GetTempFileName()
+    $env:GITHUB_OUTPUT = $fixtureOutput
     $run = @{id=75; pipeline=@{id=17}; resources=@{repositories=@{self=@{refName='refs/heads/master';version=$env:ADO_CONTROL_SHA}}}
         templateParameters=@{prNumber='10';headSha=$env:HEAD_SHA}; state='completed'; result='succeeded'}
     $timeline = @{records=@(@{type='Stage';name='Review';state='completed';result='succeeded'},
@@ -77,5 +78,5 @@ $ErrorActionPreference = 'Stop'
         Should-Fail { Assert-TestEvidence $timeline $runs $results '75' }
         $results.value=@(); Should-Fail { Assert-TestEvidence $timeline $runs $results '75' }
         Write-Host 'Offline exact-head status, Azure binding, terminal outcome and test evidence fixtures passed.'
-    } finally { if (Test-Path -LiteralPath $env:GITHUB_OUTPUT) { Remove-Item -LiteralPath $env:GITHUB_OUTPUT } }
+    } finally { [IO.File]::Delete($fixtureOutput) }
 }
