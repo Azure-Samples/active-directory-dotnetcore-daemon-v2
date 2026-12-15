@@ -1,0 +1,85 @@
+# Manual pipeline in a trusted control checkout, never the PR's YAML.
+trigger: none
+pr: none
+parameters:
+- name: prNumber
+  type: string
+  default: '0'
+- name: headSha
+  type: string
+  default: 'unset'
+
+pool:
+  vmImage: ubuntu-24.04
+
+stages:
+- stage: Review
+  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/master'), eq(variables['Build.Reason'], 'Manual'))
+  variables:
+  - group: sample-live-public-config
+  jobs:
+  - job: Check
+    steps:
+    - checkout: self
+      clean: true
+      persistCredentials: false
+    - pwsh: |
+        . ./build/live/Review.ps1
+        try { Confirm-ReviewedHead } catch { throw 'Public PR or exact-head approval could not be verified.' }
+      displayName: Verify current PR head and lab-owner review
+      env:
+        LAB_REPOSITORY: $(LabRepository)
+        LAB_REVIEWER_IDS: $(LabReviewerIds)
+        PR_NUMBER: ${{ parameters.prNumber }}
+        HEAD_SHA: ${{ parameters.headSha }}
+
+- stage: Live
+  dependsOn: Review
+  condition: and(succeeded(), eq(dependencies.Review.result, 'Succeeded'))
+  variables:
+  - group: sample-live-public-config
+  jobs:
+  - deployment: Todo
+    environment: sample-todo-live
+    timeoutInMinutes: 10
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - download: none
+          - checkout: self
+            clean: true
+            persistCredentials: false
+          - task: DownloadSecureFile@1
+            name: allowed
+            inputs:
+              secureFile: sample-todo-allowed.pfx
+          - task: DownloadSecureFile@1
+            name: denied
+            inputs:
+              secureFile: sample-todo-denied.pfx
+          - pwsh: ./build/live/Invoke-Todo.ps1
+            displayName: Test real certificate client credentials against the reviewed Todo API
+            env:
+              LAB_REPOSITORY: $(LabRepository)
+              LAB_REVIEWER_IDS: $(LabReviewerIds)
+              LAB_TENANT: $(LabTenant)
+              LAB_API_ID: $(LabApiId)
+              LAB_ALLOWED_ID: $(LabAllowedId)
+              LAB_DENIED_ID: $(LabDeniedId)
+              LAB_DNS_SUFFIX: $(LabDnsSuffix)
+              ALLOWED_PFX: $(allowed.secureFilePath)
+              DENIED_PFX: $(denied.secureFilePath)
+              PR_NUMBER: ${{ parameters.prNumber }}
+              HEAD_SHA: ${{ parameters.headSha }}
+          - task: PublishTestResults@2
+            condition: always()
+            inputs:
+              testResultsFormat: JUnit
+              searchFolder: $(Agent.TempDirectory)
+              testResultsFiles: todo-live.xml
+              testRunTitle: Todo API app-only live
+              failTaskOnFailedTests: true
+              failTaskOnMissingResultsFile: true
+              failTaskOnFailureToPublishResults: true
+              publishRunAttachments: false

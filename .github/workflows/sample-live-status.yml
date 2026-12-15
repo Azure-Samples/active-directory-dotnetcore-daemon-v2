@@ -1,0 +1,71 @@
+name: Protected Todo live status
+run-name: Todo live PR ${{ inputs.prNumber }} at ${{ inputs.headSha }}
+on:
+  workflow_dispatch:
+    inputs:
+      prNumber:
+        description: Reviewed, same-repository PR number
+        required: true
+        type: string
+      headSha:
+        description: Exact reviewed PR head (40 lowercase hex digits)
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: protected-todo-status-${{ inputs.headSha }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/master' && github.event.repository.default_branch == 'master'
+    environment: sample-live-status
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      LAB_REPOSITORY: ${{ vars.LIVE_REPOSITORY }}
+      LAB_REVIEWER_IDS: ${{ vars.LIVE_REVIEWER_IDS }}
+      PR_NUMBER: ${{ inputs.prNumber }}
+      HEAD_SHA: ${{ inputs.headSha }}
+      ADO_ORG: ${{ vars.LIVE_ADO_ORG }}
+      ADO_PROJECT: ${{ vars.LIVE_ADO_PROJECT_ID }}
+      ADO_PIPELINE: ${{ vars.LIVE_ADO_PIPELINE_ID }}
+      ADO_CONTROL_SHA: ${{ vars.LIVE_ADO_CONTROL_SHA }}
+      ADO_TENANT: ${{ vars.LIVE_ADO_TENANT_ID }}
+      ADO_CLIENT: ${{ vars.LIVE_ADO_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Mint repository-only status token (not the publisher)
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.LIVE_STATUS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LIVE_STATUS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
+      - name: Bind exact PR head and install fail-closed status
+        id: bind
+        shell: pwsh
+        env:
+          STATUS_TOKEN: ${{ steps.app.outputs.token }}
+        run: ./build/live/Live-Status.ps1 -Mode Bind
+      - name: Queue and verify a single immutable Azure run
+        id: verify
+        shell: pwsh
+        run: ./build/live/Live-Status.ps1 -Mode Verify
+      - name: Report only the verified outcome on the original SHA
+        if: always() && steps.bind.outcome == 'success'
+        shell: pwsh
+        env:
+          STATUS_TOKEN: ${{ steps.app.outputs.token }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          VERIFIED_STATE: ${{ steps.verify.outputs.state }}
+          BOUND_RUN: ${{ steps.verify.outputs.azure_run }}
+        run: ./build/live/Live-Status.ps1 -Mode Finish

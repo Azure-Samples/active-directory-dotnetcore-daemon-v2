@@ -71,6 +71,8 @@ To provide a recommendation, visit the following [User Voice page](https://feedb
 
 ## Contributing
 
+See [Sample CI and dependency maintenance](./docs/maintenance-harness.md) for scenario coverage, offline checks, and protected live validation.
+
 If you'd like to contribute to this sample, see [CONTRIBUTING.MD](https://github.com/Azure-Samples/active-directory-dotnetcore-daemon-v2/blob/master/CONTRIBUTING.md).
 
 This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/). For more information, see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
